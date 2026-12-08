@@ -1,0 +1,681 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{caption}
+\usepackage{enumitem}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{3pt}
+\setlist{itemsep=1pt,topsep=3pt}
+
+\newcommand{\now}{\mathrm{now}}
+\newcommand{\later}{\mathrm{later}}
+\definecolor{boxgrey}{HTML}{F4F4F4}
+\newcommand{\keybox}[1]{\par\smallskip\noindent\colorbox{boxgrey}{\parbox{\dimexpr\linewidth-2\fboxsep}{\small #1}}\par\smallskip}
+
+\title{Inner Speech?\\[4pt]
+\large How an unspoken word can shape what comes next: now and later directions in the Jacobian space\\
+of three small language models, the heads that carry them, and the tests that would decide what they are}
+\author{Antti Luode\\ \small PerceptionLab, Helsinki\\[4pt]
+\small with Claude (Opus 5.5, Anthropic); review by Astra and Sol (ChatGPT) and Neon (Gemini)}
+\date{December 8, 2026 \quad\textit{(working paper, not peer reviewed)}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A word can matter now without being the word to say now. Someone who wants to tell a friend ``I missed you'' may let
+that thought shape every sentence before it, while other words come out first. This paper asks whether language
+models have a measurable version of that \emph{weighting} between saying something now and keeping it in play for
+later. We use the Jacobian lens~\cite{gurnee2026}, which gives every word a direction inside the model, the direction
+that most raises the word's probability. The lens adds up the word's pull on the next token and on every later
+token; we split it by token offset into a \emph{now} direction and a \emph{later} direction, in three independently
+trained models (Qwen3-1.7B, SmolLM2-1.7B, OLMo-2-1B), with every test written down before it ran. Four results carry
+the paper. (1)~The balance between now and later follows one depth schedule in all three models: the lens is
+19--27\% ``now'' near the input and 72--85\% near the output. (2)~The two directions weight time differently: pushed
+with equal force, the later direction puts 18--23\% as much lift on tokens 5--16 ahead as on the next token, the now
+direction 1--4\%, a random direction 5--6\%. (3)~Almost all of the delayed effect is carried by attention, and eight
+heads per model, chosen on other words, carry 58--70\% of it (eight random heads from the same layers: 0--3\%).
+(4)~Those heads' weights pass the later direction on at 1.5--2.1$\times$ the rate of a random direction and treat the
+now direction like any other head does. One push does not make a model say the word later, so this is a weighting
+of influence, not a plan. We connect the result to inner speech, to planning in rhyme, to activity-silent working
+memory, and to the Platonic representation hypothesis, and we set out eight tests, not yet run, that would show
+whether the same route carries content a model produces and holds by itself.
+\end{abstract}
+
+%=====================================================================================================
+\section{A word that is not yet due}
+\label{sec:intro}
+
+Two people who know each other well sometimes finish each other's sentences. One of them reaches for a word, and
+the other says it first. For that to happen the listener has to be carrying something about where the sentence is
+going before it gets there: not only the next word, but a destination.
+
+You can also feel the opposite case from the inside. You want to tell someone ``I missed you.'' The words are ready,
+but this is not the moment. The thought sits there, unspoken, and it is not idle: it colours what you ask, which
+memory you bring up, how long you let a pause last. When the opening comes you recognise it, and only then do the
+words come out. Psychologists call the quiet, word-shaped part of this \emph{inner speech}~\cite{alderson2015,vygotsky1986}.
+
+Language models have an internal space that looks, on paper, like a home for exactly this kind of content. Gurnee et
+al.~\cite{gurnee2026} introduced the \emph{Jacobian lens} (J-lens), which reads, at any layer, which words the model is
+``poised to say''. The directions it finds form a \emph{J-space}: a small set of word-shaped representations that the
+model can report, hold in mind on instruction, reason with, and route to many uses. While Claude Sonnet 4.5 copied
+an unrelated sentence on the instruction to concentrate on citrus fruit, \emph{orange} sat at the top of its J-lens
+readout for many layers; asked to work out $3^2-2$ while copying, its readout passed through \emph{nine} and then
+\emph{seven}, while the text it actually wrote went on about a crooked painting~\cite{gurnee2026}. That is a word held
+without being said.
+
+But the J-lens, as defined, cannot tell \emph{when} a held word matters. It adds up a word's pull on the next token and
+on every later token into one direction. A word that is about to be said and a word that is being kept for later
+both show up in it, mixed. This paper takes that sum apart.
+
+\keybox{\textbf{The question.} Inside a model, is ``say it now'' a different direction from ``keep it in play for
+later''? If so, how is the weighting between them set, and what carries the later part forward?\\[3pt]
+\textbf{The short answer, in three small models.} Yes, they are different directions, with a different weighting
+over time; the weighting follows one depth schedule in all three models; and the delayed part travels through a
+handful of attention heads whose weights are tuned to it. A single push along the later direction biases the
+future but does not plan it.}
+
+\paragraph{What is new and what is not.} Section~\ref{sec:prior} gives credit in detail. In short: the J-lens, its
+split into a self-only and a future-only part, and attention heads that broadcast J-space content all come from
+Gurnee et al.~\cite{gurnee2026}; lenses tuned to different time scales come from Ostrow et al.~\cite{ostrow2026}; and
+the observation that short-horizon Jacobian energy dominates late layers is in Yan et al.~\cite{yan2026}. What this
+paper adds is (i)~the now/later balance measured across depth in three model families, with a shared schedule;
+(ii)~causal evidence, at a real dose on new text, that the two directions weight time differently; (iii)~heads
+selected by their effect on the delayed part, confirmed on held-out words, and shown in their weights to be tuned to
+the future-only direction and not to the self-only one; and (iv)~the failures, which constrain what ``later'' can
+mean. The results come from a companion study~\cite{luode2026offset} with full pre-registration and logs; this paper
+reads them together, adds one descriptive analysis (Section~\ref{sec:weighting}), and says what they could mean.
+
+%=====================================================================================================
+\section{What was already known}
+\label{sec:prior}
+
+\textbf{The J-lens and J-space.} For a layer $\ell$, Gurnee et al.\ average the Jacobian of the final residual stream
+with respect to layer $\ell$ over source positions and contexts, summed over all later readout positions; pulling a
+word's unembedding row back through it gives the word's J-lens vector~\cite{gurnee2026}. In their appendix they
+define the two limiting cases this paper is about, \emph{self-only} ($t'=t$) and \emph{future-only} ($t'>t$), note that
+the future-only lens ``isolates the broadcast component'', and report that their qualitative results are fairly
+consistent across such design choices. They also describe three layer bands: an early ``sensory'' band with little
+readable content, a middle ``workspace'', and a final ``motor'' band where the readout flips to the next token.
+And they select \emph{broadcast heads}, the top 1\% of workspace-layer heads by how strongly their value--output
+maps pass J-lens directions on (relative to random directions) and how faithfully they preserve them; these heads sit
+in the first half of the workspace, and zeroing them lowers J-lens recall@25 to 0.67, against 0.86 for a control
+ablation.
+
+\textbf{Time in the lens.} Ostrow et al.~\cite{ostrow2026} give a theory of the J-lens as a filter that favours
+directions that grow through depth and stay steady across token lags, and introduce $\omega$-J-lenses that weight
+lags to emphasise fast or slow information. Yan et al.~\cite{yan2026} decompose Jacobian energy over (source, target)
+position pairs and find that the diagonal, short-horizon part is ``especially prominent in later layers''. Pal et
+al.~\cite{pal2023} read future tokens from a single hidden state. Wu, Morris and Levine~\cite{wumorris2024} separate
+\emph{pre-caching} (computation done for the future) from \emph{breadcrumbs} (features useful now that happen to help
+later) and find mostly breadcrumbs in small models.
+
+\textbf{Planning.} Lindsey et al.~\cite{lindsey2025} showed that Claude 3.5 Haiku, writing a rhyming couplet, represents
+candidate rhyme words on the newline before the second line begins. Suppressing the planned word (\emph{rabbit}) made
+the line end on the alternative (\emph{habit}); injecting another (\emph{green}) made it end there, with the words in
+between rewritten to lead to it. Planned-word features appeared in about half the poems they examined, and injection
+moved the line's ending in 70\% of 25 sampled poems. Gurnee et al.\ found the same kind of plan in the J-space: after
+``The soldier marched into the night,'' \emph{fight} is held at the start of the next line, and swapping it for
+\emph{light} turns ``coming fight'' into ``morning light''~\cite{gurnee2026}.
+
+\textbf{Shared geometry.} Huh et al.~\cite{huh2024} proposed that models converge on a shared representation of the
+world. Murphy and Brostow~\cite{murphy2026} tested this in J-space across 45 models: cross-family J-space CKA rises from
+0.50 at the first block to 0.78 at 87\% depth (static unembeddings alone: 0.64), a single rotation recovers 92\% of
+the best linear map, and a text-only model's rotated \emph{elephant}$-$\emph{dog} vector makes a vision--language
+model report an elephant. Their lens sums over all later positions (their Eq.~1) and they steer at every position from
+16 on (their Eq.~5), so now and later are blended by design. Two papers temper the hypothesis: Koepke et
+al.~\cite{koepke2026} find that cross-modal agreement shrinks sharply as the comparison set grows and what remains is
+coarse; Gröger et al.~\cite{groger2026} find that, once similarity scores are calibrated against permutation nulls,
+agreement about who is near whom survives while agreement about distances largely does not.
+
+\textbf{Heads that carry content.} Wu et al.~\cite{wu2025retrieval} found \emph{retrieval heads}: fewer than 5\% of
+heads, present in every long-context model they studied, already there after short-context pretraining, and causal
+for copying facts out of the context. Restoring or patching a component's clean activation is activation
+patching~\cite{meng2022}; ranking components by a first-order estimate is attribution patching~\cite{syed2023}.
+
+%=====================================================================================================
+\section{The arrow has a clock}
+\label{sec:maths}
+
+\subsection{The exact split}
+
+Freeze one passage. Let $h_{\ell,p}$ be the residual stream at layer $\ell$ and position $p$, and $J_{q,p}^{(\ell)} =
+\partial h_{L,q}/\partial h_{\ell,p}$ the Jacobian from there to the final layer at a position $q \ge p$. With $u_w$
+word $w$'s unembedding row (final normalisation gain folded in), a small push $\delta$ at $(\ell,p)$ changes $w$'s
+logit at output $q$ by
+\begin{equation}
+\Delta z_w(q) \;=\; \big(J_{q,p}^{(\ell)\top} u_w\big)^{\!\top} \delta \quad\text{(to first order).}
+\label{eq:exact}
+\end{equation}
+Call $\tau = q - p$ the \emph{offset}. Averaging over positions and passages gives one direction per word, layer and
+offset, $g_\tau(w) = \mathbb{E}_p[J_{p+\tau,p}^{(\ell)}]^\top u_w$. The J-lens is their sum, and we split it in two:
+\begin{equation}
+v_w(\ell) \;=\; \sum_{\tau\ge0} c_\tau\, g_\tau(w) \;=\; \underbrace{g_0(w)}_{\now_w(\ell)} \;+\;
+\underbrace{\textstyle\sum_{\tau\ge1} c_\tau\, g_\tau(w)}_{\later_w(\ell)} ,
+\label{eq:split}
+\end{equation}
+where $c_\tau = (128-\tau)/128$ is the share of 128-token passages that have a readout $\tau$ positions after the
+source (so the parts add up to the lens). \textbf{These are the two directions of this paper.} $\now_w$ is the push
+that most raises $w$ as the very next token; $\later_w$ is the push that most raises it over the positions after that.
+We also use $\later^\perp_w$, the later direction with its $\now_w$ component projected out.
+
+\subsection{Why only attention can carry ``later''}
+
+In a causal transformer, MLPs, normalisation and the residual connection act on one position at a time; attention is
+the only operation that moves information between positions~\cite{elhage2021}. Draw the network as a grid, layers up,
+positions to the right (Figure~\ref{fig:grid}). A push at $(\ell,p)$ reaches output $p$ by going straight up its own
+column, possibly through attention of $p$ to itself. Every path to output $q>p$ must cross to another column at least
+once, and each crossing is an attention head at a later position reading from an earlier one. So the delayed effect
+is carried by attention \emph{exactly}, not approximately, and restoring every head's output after the pushed position
+removes it entirely (measured: 100\% / 101\% / 100\%). That a route must exist is a theorem. That most of it runs
+through eight heads is the finding (Section~\ref{sec:carriers}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\linewidth]{fig/grid.pdf}
+\caption{Where a push can go. A push at one layer and position reaches the next-token prediction by staying in its own
+column (residual stream, MLPs, attention to itself). To reach any later prediction it must cross columns, and only
+attention heads cross columns.}
+\label{fig:grid}
+\end{figure}
+
+\subsection{Bookkeeping for time, and what it forgets}
+
+Collect the offsets in a generating function, $G_\ell(z) = \sum_{\tau\ge0} z^\tau\, \mathbb{E}[J_{p+\tau,p}^{(\ell)}]$.
+Then $G_\ell(1)$ is the ordinary lens and $G_\ell(0)$ is the now part: the lens Murphy and Brostow align across
+models is this function evaluated at one point. Here $z$ is only a dial for sorting contributions by when they
+arrive; it is not the observed world $Z$ of the Platonic paper~\cite{huh2024}, a distinction we return to in
+Section~\ref{sec:platonic}.
+
+The dial forgets how a signal travelled. A direct ten-token hop and two hops of four and six tokens both get $z^{10}$.
+Tagging each crossing with a second variable $y$,
+\begin{equation}
+G(z,y) \;=\; \sum_{\pi} z^{\,\mathrm{distance}(\pi)}\, y^{\,\mathrm{crossings}(\pi)}\, M_\pi ,
+\end{equation}
+summed over computational paths $\pi$ with $M_\pi$ the product of Jacobian factors along the path, separates them
+($z^{10}y$ versus $z^{10}y^2$). The coefficients are signed: paths can reinforce or cancel. This matters for reading the
+heads. Restoring a head removes every path that passes through it at any later position, so a large effect can mean
+the head \emph{sends} (it is the first crossing out of the pushed position) or \emph{gathers} (many routes converge
+through it). Colouring each delayed path by its \emph{first} crossing gives an exact decomposition,
+$\later_w = \sum_{m,h} g^{\text{first crossing}}_{m,h}(w)$, and comparing a head's first-crossing share with its
+restoration effect would tell the two apart (Test~4, Section~\ref{sec:tests}). We have not done this yet.
+
+\subsection{Two arrows, one push: what a crossover does and does not prove}
+
+Let $a$ and $b$ be the gradients of the immediate and the delayed score, with angle $\theta$ between them. For equal
+pushes of size $\epsilon$ along their unit directions, the now push beats the later push on the immediate score by
+$\epsilon\|a\|(1-\cos\theta)$ and the later push wins on the delayed score by $\epsilon\|b\|(1-\cos\theta)$. A
+crossover therefore appears whenever $\theta>0$, however small $\|b\|$ is, and even if $b=-a$, when only one direction
+is in play. What a crossover cannot show is \emph{independent leverage}: the power to change the delayed score while
+holding the immediate one fixed. To first order that leverage is $\|b\|\sin\theta$, the length of the part of the
+later gradient perpendicular to the now gradient. Section~\ref{sec:weighting} reports the crossover;
+Section~\ref{sec:fail} reports what a push along that perpendicular part did.
+
+\subsection{What turns an arrow}
+
+The earlier turning study~\cite{luode2026offset} found word directions turning by about 70$^\circ$ through depth. For
+a small update $v \to v+\Delta v$ the turn is $\Delta\theta \approx \|P_{v^\perp}\Delta v\|/\|v\|$: only the part of
+the update perpendicular to the arrow turns it. A layer can multiply a word's direction tenfold and leave its angle
+unchanged; a pure stretch can turn an arrow without any rotation. So a word whose direction holds still may be
+passed through untouched, or actively reinforced along itself. The two look identical in an animation of normalised
+arrows, and nothing measured so far separates them.
+
+%=====================================================================================================
+\section{Setup}
+\label{sec:setup}
+
+\textbf{Models.} Qwen3-1.7B~\cite{qwen3}, SmolLM2-1.7B~\cite{smollm2} and OLMo-2-1B~\cite{olmo2}, frozen, bfloat16,
+on one 12\,GB consumer GPU (RTX 3060).
+
+\textbf{Lens.} 32 WikiText-103~\cite{merity2016} validation passages of 144 tokens (first 16 positions not used as
+sources), two readout positions per passage, one backward pass per row of the identity giving every offset at once.
+Offsets are binned $\tau = 0\mid1\mid2\text{--}4\mid5\text{--}16\mid17\text{--}48\mid49\text{--}95$ at 12 relative
+depths from 0.10 to 0.95. Every slice was checked against finite differences (worst error 0.14\%). The summed slices
+match the broad lens at cosine 0.90--1.00 from mid depth on (0.49--0.80 at the first depths, where the dropped
+offsets above 95 matter most). 2{,}758 single-token words shared by all three tokenizers.
+
+\textbf{Pushes.} A unit direction scaled to $0.8\,\overline{|h_\ell|}$ added at one position of 12 held-out WikiText
+paragraphs (positions 40 and 80; 24 contexts), at depth 0.33 (layer 9 / 8 / 5). The dose was set on separate
+calibration words. The lift is the change in the word's log probability at the next token and averaged over outputs
+5--16 tokens later, with the text after the push held fixed (teacher forcing). 200 test words, split in halves where
+heads are chosen on one half and tested on the other.
+
+\textbf{Rules.} Each prediction was written into the code before its run, with a threshold and a rule that it must hold
+in at least two of three models. 95\% intervals are percentile bootstraps over words. Full ledger, code and logs:
+\cite{luode2026offset}.
+
+%=====================================================================================================
+\section{The weighting}
+\label{sec:weighting}
+
+\subsection{Across depth: early layers write for later, late layers for now}
+
+Figure~\ref{fig:weighting} shows how the lens divides among offsets at each depth. The share at $\tau=0$ rises from
+0.19 / 0.25 / 0.27 at depth 0.10 to 0.85 / 0.80 / 0.72 at depth 0.95 (Qwen3 / SmolLM2 / OLMo-2). Per position the
+difference is starker: in Qwen3 the pull on offsets 49--95 is about 150$\times$ weaker at the last depth than at the
+first, the pull on the next token only about 3$\times$. Early in the network a word's direction is mostly about the
+text to come; near the output it is mostly about the next token. The curves have the same shape in three families
+trained by different groups on different data. The qualitative pattern agrees with Yan et al.'s finding that
+short-horizon Jacobian energy dominates late layers~\cite{yan2026} and with Gurnee et al.'s ``motor''
+band~\cite{gurnee2026}; the shared schedule across families is what we add.
+
+The two directions are nearly orthogonal early (median angle 87 / 90 / 88$^\circ$ at depth 0.10) and come closer
+near the output (70 / 48 / 58$^\circ$). Differences between words are small (the interquartile range of a word's
+mean angle is about 1.5$^\circ$), but the extremes are consistent. The largest angles, where ``now'' and ``later''
+point in the most different directions, belong in all three models to pronouns, determiners, numbers and word
+pieces (\emph{him, them, the, those, one, ten, dis, con}): words decided by grammar or local form, whose next
+appearance has little to do with their appearance twenty tokens on. The smallest belong in Qwen3 and SmolLM2 to
+content nouns (\emph{kids, researchers, teachers, options, images, funding}): words decided by topic, which are likely
+now if they are likely later. In OLMo-2 the smallest-angle list mixes topic words (\emph{research, funding}) with
+connectives (\emph{instead, either, than, until}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig/weighting.pdf}
+\caption{The weighting by depth. Share of the J-lens at each token offset, at 12 depths, in three models. Orange is
+``now'' (the next token); blues are later offsets.}
+\label{fig:weighting}
+\end{figure}
+
+\subsection{Pushed with equal force, the two directions weight time differently}
+
+At depth 0.33, equal pushes on held-out text (P34, holds 3 of 3). The now direction wins at the next token by
++3.17 / +1.22 / +1.39 nats; the later direction wins 5--16 tokens on by +0.19 / +0.52 / +0.24 nats. All intervals
+are well above zero, and a random push of the same size does almost nothing. As Section~\ref{sec:maths} explained, a
+crossover alone is partly built in, since each direction is the averaged gradient of its own target; it is measured
+here at a finite dose, on new text, through the whole nonlinear model.
+
+The clearer view of Antti's question, \emph{how is the weighting set?}, is the ratio of a push's delayed lift to its
+immediate lift (Figure~\ref{fig:timing}, left; this summary was computed after the runs from their files and was not
+pre-registered):
+
+\begin{center}\small
+\begin{tabular}{lccc}
+\toprule
+lift 5--16 later $\div$ lift at next token & Qwen3 & SmolLM2 & OLMo-2 \\
+\midrule
+now direction & 0.042 & 0.010 & 0.013 \\
+random direction & 0.046 & 0.061 & 0.053 \\
+full J-lens direction & 0.124 & 0.099 & 0.085 \\
+later direction & \textbf{0.189} & \textbf{0.228} & \textbf{0.177} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The now direction is \emph{more} concentrated on the next token than a random push is; the later direction puts
+three to four times more of its weight on the future than a random push does; the ordinary J-lens direction, being
+their sum, sits in between. So the split does not give a ``silent'' direction and a ``spoken'' one. \textbf{Both
+directions act now. What differs is how they weight their influence over the tokens to come.}
+
+One more detail matters for any inner-speech reading. In the linear picture, the later push's lift at the next token,
+divided by the now push's, should equal $\cos\theta$ between the two directions. The measured ratios are 0.41 / 0.67 /
+0.54, against mean cosines of 0.24 / 0.15 / 0.09 between the two directions over the test words at that layer. At this dose the later direction
+raises the word right away several times more than its overlap with the now direction predicts. ``Later'' is
+not held back from the present; it is spread across it.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig/timing.pdf}
+\caption{Left: how one push divides its effect between the next token and tokens 5--16 later, by direction (equal
+pushes at depth 0.33). Right (P36): how far a later push reaches, by the depth it is applied at: the lift at offsets
+29--40 as a fraction of the lift at offsets 1--4.}
+\label{fig:timing}
+\end{figure}
+
+\subsection{Depth sets the reach}
+
+Pushing the later direction at each of the 12 depths (P36, holds 3 of 3; Spearman of depth against the centre of
+the lift $-0.96$ / $-0.71$ / $-0.85$): the lift is largest at the next token whatever the depth, so an earlier push
+does not ``land further ahead''. What depth changes is the reach (Figure~\ref{fig:timing}, right). In Qwen3 a push at
+depth 0.10 keeps 68\% of its offset-1--4 lift at offsets 29--40; at depth 0.95 it keeps 15\%. Read with the schedule:
+the deeper a thought enters, the shorter its horizon.
+
+%=====================================================================================================
+\section{The carriers: eight heads}
+\label{sec:carriers}
+
+\textbf{Restoring them removes most of the delayed effect (P37, holds 3 of 3).} Every head from the push layer on was
+ranked by a first-order estimate of how much of the later push's delayed lift restoring it would remove, on 100 words;
+the top heads were then really restored (their outputs set back to the no-push values at every position after the
+push) on the other 100. The top 8 removed 58\% / 70\% / 68\%; eight random heads from the same layers removed
+$-0.3$\% / 0.3\% / 3.2\%; one head alone removed 18\% / 26\% / 23\% (Figure~\ref{fig:heads}, left). The heads:
+
+\begin{center}\small
+\begin{tabular}{ll}
+Qwen3 (28 layers) & L18H12, L17H6, L15H8, L10H6, L24H2, L14H4, L16H5, L19H6 \\
+SmolLM2 (24 layers) & L13H19, L16H1, L8H13, L17H11, L18H15, L15H24, L14H10, L20H23 \\
+OLMo-2 (16 layers) & L11H6, L10H1, L13H11, L15H12, L15H8, L6H0, L6H2, L9H1 \\
+\end{tabular}
+\end{center}
+
+That is eight of 448 / 768 / 256 heads, 1--3\% of each model.
+
+\textbf{Two roads (P37c, descriptive).} Restoring \emph{every} head from the pushed position on removes only 30\% /
+49\% / 49\% of the later push's \emph{next-token} lift: the rest stays in the pushed position's own column. The delayed
+lift has no such road. Counting only the part of the immediate lift that does go through attention, the same 8 heads
+carry 62\% of it in Qwen3 (as much as of the delayed lift, 61\%), 28\% in SmolLM2 (against 70\%) and 48\% in OLMo-2
+(against 69\%). So in two models the heads prefer the delayed horizon, and in Qwen3 the same channel serves both.
+
+\textbf{In their weights they are tuned to ``later'' (P39, holds 3 of 3).} For each head, the value--output map applied
+to a direction (with the input normalisation folded in), divided by the same head's gain on 256 random directions,
+using only the weights. For the later direction the 8 relay heads reach 1.53 / 2.13 / 1.47$\times$; layer-matched
+random heads 1.03 / 0.97 / 1.04$\times$. For the now direction the relay heads are no better than random heads
+(0.89 / 0.86 / 0.97$\times$ against 0.92 / 0.91 / 0.98$\times$). Within their own layers they rank at the 91st / 92nd /
+80th percentile. This is essentially Gurnee et al.'s gain measure for broadcast heads~\cite{gurnee2026}, applied
+separately to the self-only and the future-only part of the lens. Heads chosen by \emph{what restoring them does}
+turn out, read from their weights alone, to be selective for the future-only part and not for the self-only part.
+
+\textbf{On a real push (P40).} The exact change in each head's value output at the pushed position, under a real push,
+relative to random pushes of the same size (P40a, holds 3 of 3): 1.39 / 2.62 / 1.78$\times$ for the relay heads against
+1.09 / 1.26 / 1.31$\times$ for random heads under the later push, and nearly equal under the now push (1.18 vs 1.16,
+1.42 vs 1.40, 1.36 vs 1.33; Figure~\ref{fig:heads}). The heads do respond to a now push, about as much as any head
+does; they respond specially to the later one. Their summed write points back at the pushed word somewhat better than
+random heads' (the word's own readout ranks at the 75th / 67th / 76th percentile among 100 held-out words, against
+61st / 60th / 62nd; P40b holds 2 of 3). On clean text they already look back further than typical heads (attention
+5--16 tokens back to a given position 0.029 / 0.020 / 0.018, against 0.008--0.009 for random heads and 0.015 for
+uniform attention). The later push draws their attention to the pushed position in SmolLM2 and OLMo-2 but lowers it
+in Qwen3 (P40c, holds 2 of 3): in Qwen3 the relay works through what the heads pass on, not through where they look.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig/heads.pdf}
+\caption{The carriers. Left (P37): share of the later push's delayed lift removed by restoring the top-$k$ heads,
+chosen on other words; crosses are 8 random heads from the same layers. Middle and right (P40a): exact change of each
+head's value output under a real push, relative to random pushes of the same size; dotted line = no preference.}
+\label{fig:heads}
+\end{figure}
+
+\keybox{\textbf{The directions, nailed down.} At a given layer, each word has two directions in J-space:
+$\now_w$, the averaged same-position Jacobian pulled back from the word's output row, and $\later_w$, the
+offset-weighted sum of the averaged Jacobians to later positions (Eq.~\ref{eq:split}). They are distinct (median angle
+72--78$^\circ$ over depth), their balance follows a depth schedule shared by three model families, and pushed with
+equal force they weight time differently. The later part can only travel by attention, and in these models a few
+heads, 1--3\% of all heads, carry most of it, with value--output weights tuned to the later direction and not
+to the now direction.}
+
+%=====================================================================================================
+\section{What it is not}
+\label{sec:fail}
+
+\textbf{Not a plan (P35, P35b fail 0 of 3).} We asked whether a later push makes a model \emph{say} the word later in
+free greedy generation. At the standard dose no push, not even the now push, put the word into the text: a lift of a
+few nats on a word that starts near $-15$ nats does not make it the top token. A redesigned test raised the dose until
+the now push put the word into the first four generated tokens at least half the time; only OLMo-2 reached that
+(61.6\% on held-out words at $6.4\,|h|$). There, $\later^\perp$, the later direction with its now component removed,
+produced a late-only mention in 0.2\% of trials, the same as a random push. Under teacher forcing the delayed lift is
++0.2 to +0.56 nats, a 1.2--1.7$\times$ probability nudge, far too small to change what greedy decoding writes.
+\textbf{An influence can reach into the future without organising a path toward it.} In the rhyme experiments the
+model had a reason to build the line around its ending~\cite{lindsey2025,gurnee2026}; in our Wikipedia passages the
+pushed word had no such role.
+
+\textbf{Not a cross-fade (P32 fails).} The 70$^\circ$ turn of word directions through depth is not explained by a
+shifting blend of fixed now and later directions: each part turns about as much as their sum (first-to-last-depth
+cosine 0.16 / 0.09 / 0.11 for now, 0.06 / 0.03 / 0.04 for later).
+
+\textbf{Not word-specific computation, as far as the fingerprints go (P33, corrected).} An earlier result, that words
+can be recognised in another model by how their directions move through depth, is reproduced and exceeded (47\%
+against 17\% top-1) by synthetic journeys in which each word has two fixed directions and all words share one
+schedule. Recognition by motion shows a shared geometry and a shared schedule, not that each word computes its own
+path.
+
+\textbf{Thin: a story detail (P38).} In 48 paired stories that differ only in the material of a thrown object
+(foam/stone, paper/steel, \dots), swapping the 8 heads' outputs between versions moved the later judgement about the
+window 14\% / 48\% / 30\% of the way to the other version (random heads 2\% / 11\% / 10\%). But these models barely
+know the physics (only 24 / 7 / 12 pairs usable), and in Qwen3, the model that knows most, the interval crosses zero.
+
+%=====================================================================================================
+\section{Reading it as inner speech}
+\label{sec:inner}
+
+This section is interpretation. We keep the question mark in the title because nothing above shows that a model
+holds a thought of its own; it shows how an influence written at one position is weighted across later ones, and
+what carries it.
+
+\paragraph{Speakable but unspoken.} Gurnee et al.'s J-space is close to a working definition of inner speech:
+content in the form of words, available for report, held on instruction, mostly not said~\cite{gurnee2026}. In
+developmental and cognitive accounts, inner speech is speech that has gone quiet: condensed, internal, still
+word-shaped~\cite{vygotsky1986,alderson2015}. One influential theory treats it as the brain's prediction of what it
+would hear if it spoke, an efference copy of speech that never happens; hallucinated voices, on this account, are
+inner speech the brain fails to tag as its own~\cite{jones2007}.
+
+\paragraph{The weighting, seen this way.} Speech production narrows as it approaches the mouth: a message is
+planned broadly, formulated into words, then articulated~\cite{levelt1989}. The depth schedule has that shape: middle
+layers weight the text to come, the final layers weight the next token, and Gurnee et al.\ call that last band
+``motor''. In people, brain responses to stories are better explained when language-model features are combined with
+forecasts of words further ahead, and the best forecast distance grows from temporal toward frontal and parietal
+cortex~\cite{caucheteux2023}; listeners' brains carry information about a predicted word before it is heard, and
+about the surprise after~\cite{goldstein2022}. The orientation needs care. In the brain ``higher'' means further from
+the senses; in a language model the mouth is at the top. What lines up is distance from output.
+
+\paragraph{The carrying, seen this way.} A transformer does not need to keep anything alive: every past position sits
+in the key--value cache, intact and silent, until a head reads it. That is closer to the \emph{activity-silent} theory
+of working memory, in which items can be held in short-term synaptic changes rather than in sustained firing, than to
+the classic picture of persistent activity~\cite{mongillo2008,stokes2015}. Wolff et al.\ revealed such hidden items by
+sending a neutral impulse through the brain and decoding the echo~\cite{wolff2017}. In this picture the relay heads are
+the reads, and the hard part is not holding but \emph{when to read}. Sentence-processing work points the same way:
+which earlier detail gets retrieved, and how much competing details interfere, depends on the cue at the later
+word~\cite{vandyke2006}. A story can also change what a later word means without that word ever being repeated, as
+when a peanut that has been described as in love makes ``in love'' easier to process than ``salted''~\cite{nieuwland2006}.
+
+\paragraph{Waypoint or bias.} The rhyme experiments show a destination shaping the approach: change the planned word and
+the words before it change to reach it~\cite{lindsey2025,gurnee2026}. That is a waypoint. Our single push showed a
+bias: it raised the word's probability later, but did not make the model find its way there. The difference between
+recognising the destination and organising the route to it is the difference this work has not crossed. Someone
+holding ``I missed you'' may simply wait for an opening, or may already be steering the conversation toward one;
+the same three words can end both conversations.
+
+\paragraph{A candidate, stated precisely.} Antti's proposal is that an inner voice with control over its own timing,
+and that takes its own words as input, is a candidate for something like qualia. We can state the candidate so
+that it can be tested: \emph{a process in which a system generates word-readable content, weights it across time, and
+uses it to shape its own later activity}. The pieces measured here (word-shaped directions, a weighting over time, a
+small set of heads that read earlier positions back into later ones) are parts of that process, and across tokens they
+give the transformer a loop that a single forward pass lacks. Theories of consciousness point to a broadcast workspace,
+some form of recurrence and self-monitoring as indicators~\cite{butlin2023}; the first two are touched here.
+Two cautions. Access, being available for report and reasoning, is a functional property that experiments can probe;
+whether there is anything it is like to undergo the process is not something these measurements reach, in models or in
+brains. And everything above concerns pushes we put in, not content the model produced and held by itself. The tests
+in Section~\ref{sec:tests} are designed to close that second gap.
+
+%=====================================================================================================
+\section{Platonic space and the clock}
+\label{sec:platonic}
+
+Murphy and Brostow showed that one rotation aligns the J-lens directions of different models. Their lens is
+$G(1)$, the sum over offsets. Agreement of the sums leaves the split undetermined~\cite{luode2026offset}: if
+$R(a_A+b_A)=a_B+b_B$ for a word's now and later parts in models $A$ and $B$, then for any vector $d$ model $B$ could
+have $a_B = Ra_A + d$ and $b_B = Rb_A - d$, and the ordinary lens would never see $d$. So the timing contrast
+\begin{equation}
+c_w = \now_w - \later_w, \qquad \now_w = \tfrac12(v_w + c_w),\quad \later_w = \tfrac12(v_w - c_w),
+\end{equation}
+is the measurement the Platonic analysis is missing. The strong form of the question is whether $R$, fitted on whole
+directions without any timing information, also carries $c$: does $R\,c^A_w$ point toward $c^B_w$ on held-out words?
+Stronger still is a behavioural version. Build $\later^\perp_w$ in model $A$, rotate it into $B$, and ask whether it
+still raises the word mainly later and little now. If it does, two models agree not only on what a word is, but on
+how to keep its influence in play while something else is being said.
+
+Two qualifications from the critiques. Following Gröger et al.~\cite{groger2026}, agreement should be scored the way it
+is robust: by neighbours (after rotation, is a word's later direction nearest the other model's later direction for
+the same word, rather than its now direction?), against a null that shuffles word labels at every depth. Following
+Koepke et al.~\cite{koepke2026}, coarse agreement (which \emph{kinds} of words keep influence longest) should be
+reported separately from fine agreement (the exact decay curve).
+
+\paragraph{Whose clock?} Part of any agreement would be forced by language itself. A predictor must carry what it
+needs for the whole future, and natural text has its own spread of time scales: topic changes slowly, syntax quickly,
+and mutual information between words decays slowly with distance~\cite{lintegmark2017}. Transformers have been shown to
+represent the belief state of the process that generates their data~\cite{shai2024}. If a word's near and far
+occurrences depend on different latent causes, its now and later gradients will point apart, which fits the pattern
+in Section~\ref{sec:weighting}: topic words have small angles, grammar words large ones. That much convergence would
+be expected of any good predictor. The less trivial question is whether models also agree on \emph{where} the slow part
+is carried, in rotation-matched directions and through comparable heads.
+
+There is also a deeper sense of time that the offset dial does not touch. In the Platonic paper $Z$ is the world being
+observed~\cite{huh2024}. Token distance is not story time: ``a second later'' and ``a year later'' can sit at the same
+offset. Whether a model's weighting follows tokens or events is a separate experiment (Test~8).
+
+%=====================================================================================================
+\section{Tests that would decide it}
+\label{sec:tests}
+
+None of these has been run. Each will be written into code with thresholds before it runs, as in the companion study.
+Several need a model that reliably does the task; where 1--2B models fail the behavioural check, a larger model that
+fits on the same GPU (for example Qwen3-4B) is the fallback.
+
+\begin{enumerate}[leftmargin=*,label=\textbf{Test \arabic*.},itemsep=4pt]
+\item \textbf{A silent calculation, swapped.} Two matched prompts ask the model to work out a sum silently (different
+answers, absent from both prompts) while copying the same sentence. At corresponding copying positions, swap the relay
+heads' outputs between the two runs. Then give an identical continuation in which the answer decides a choice, before
+any explicit report. Copying must stay intact; the choice must move toward the donor run's answer more than under a
+swap of layer-matched random heads. This is stronger than ``think about oranges, then say what you thought of'',
+because the model cannot reread the answer in its prompt. A positive result would mean content the model derived
+itself, held while doing something else, is carried by the same heads and used later.
+
+\item \textbf{The rhyme as a waypoint.} On couplets the model completes correctly: read the planned rhyme word with the
+offset lens at the line break (is it mostly in the later part?); swap only its later part for another rhyme word and
+see whether the words \emph{between} change to lead there; restore the relay heads during the second line and see
+whether the plan stops steering it. An observer shown only the intervening words, with the ending hidden, should be
+able to tell which destination was induced. If the heads matter mainly when the ending is about to be written, that
+points to retrieval, not planning.
+
+\item \textbf{Timing across models.} Fit the rotation on whole directions with training words, freeze it, and on
+held-out words test whether it carries the timing contrast $c$ (by neighbours, against shuffled labels), then whether a
+rotated $\later^\perp$ push keeps its timing in the other model (compared with the receiver's own direction, the
+rotated now push and a random push).
+
+\item \textbf{Senders or gatherers.} For the relay heads, compare the share of the delayed response whose \emph{first}
+crossing goes through them with the share lost by restoring them. Close values mean they send; a small first-crossing
+share with a large restoration effect means many routes converge through them.
+
+\item \textbf{Are they retrieval heads?} Score every head with Wu et al.'s copy-paste retrieval score~\cite{wu2025retrieval}
+and compare, within layers, with the delayed-restoration effect. Overlap would link two independently measured
+functions; no overlap would mean carrying a weak influence and copying a fact recruit different heads.
+
+\item \textbf{Binding: the key under the flowerpot.} Two objects, two hiding places, the assignment swapped between
+matched stories with the same words; later someone looks for one object. Only the earlier assignment together with
+the present goal predicts the location. Swap the relay heads' outputs between paired stories only where the later cue
+is processed. If the predicted location follows the swap selectively, the heads help the model use an earlier
+relation when the present calls for it.
+
+\item \textbf{A neutral ping.} Two matched passages differ in one earlier detail. Many tokens later, add the identical,
+content-free perturbation to both and ask whether the \emph{response} to it reveals which detail was supplied, as
+Wolff et al.'s impulse did in people~\cite{wolff2017}. A cue like ``thinking back'' is a retrieval request, not a ping.
+
+\item \textbf{Event time against token distance.} Paired stories where elapsed time matters for the outcome (an ice
+cube left in a warm room). Hold the event fixed and vary the number of tokens between cue and outcome; hold the token
+distance fixed and vary the story time. Then ask how much of each effect the relay heads carry.
+\end{enumerate}
+
+Other checks that need no new lens: recompute angles and selectivities in the metric of real hidden-state variation
+(where Murphy and Brostow's kernel agreement rose to 0.91) rather than plain length; measure each word's independent
+leverage $\|b\|\sin\theta$ directly; and compare the decay of the reach curves with the decay of mutual information in
+the text.
+
+%=====================================================================================================
+\section{Limitations}
+
+The models are small (1--1.7B parameters) and every push was applied at one depth (0.33). The offset lens uses two
+readout positions in each of 32 passages, so single offset slices are noisy: at the push layer the split-half cosine of a word's slice ranges from 0.04 to 0.88
+across bins and models, lowest for $\tau=1$ and $\tau=2$--4 (the now and later directions used for pushing are sums
+and steadier). All lifts are under teacher forcing; in free generation
+they are too small to change greedy text. The weighting table in Section~\ref{sec:weighting} and the linear check
+after it were computed after the runs and were not pre-registered. Gurnee et al.\ worked with much larger models and
+selected broadcast heads by their weights; we have not compared the two sets of heads. The
+inner-speech reading is an interpretation of functional results and is not tested by them. No result here has been
+replicated by an independent group.
+
+\section{Conclusion}
+
+Inside these models, keeping a word in play for later is a different direction from saying it now. The two are not
+silence and speech; both act on the present, but they weight the future differently, and the balance between them
+shifts with depth in the same way in three model families. The part that reaches the future can only travel by
+attention, and it travels mostly through a few heads that are tuned to it. A single push along it biases what comes
+later but does not plan it. Whether the same route carries thoughts the model forms by itself, and whether two models
+agree on the clock as well as on the words, are the next experiments. A word may be doing its work before it is
+spoken; these results show where, in a model, that work could be carried.
+
+\section*{Code and data}
+The run files used here are in \texttt{data/} (copied unchanged from the companion repository) and
+\texttt{paper/figures.py} draws every figure from them:
+\url{https://github.com/anttiluode/InnerSpeech}. The experiments, pre-registrations, logs, CPU tests and the full
+ledger of predictions and corrections: \url{https://github.com/anttiluode/OffsetResolvedJspaceLens}.
+
+\section*{Contributions}
+A.L.\ asked the questions this paper is built on (splitting the lens by time, the weighting between now and later,
+waypoints, and the inner-speech reading) and ran every experiment on his own GPU. Claude (Opus 5.5) wrote the code,
+pre-registrations, analyses and this paper. Astra and Sol (ChatGPT) and Neon (Gemini) reviewed the designs and results;
+the gauge argument, the crossover and leverage formulas, the sender/gatherer distinction, the path-tag function,
+the turning formula, and most of the tests in Section~\ref{sec:tests} came from Astra's reviews.
+
+\begin{thebibliography}{99}\small
+\bibitem{gurnee2026} W.~Gurnee, N.~Sofroniew, et al., J.~Lindsey. Verbalizable representations form a global
+workspace in language models. Transformer Circuits Thread, 2026.
+\url{https://transformer-circuits.pub/2026/workspace/}
+\bibitem{ostrow2026} M.~Ostrow, D.~Qian, T.~J.~B.~Liu, I.~Fiete. A mathematical theory of the Jacobian lens.
+arXiv:2610.31955, 2026.
+\bibitem{yan2026} S.-Q.~Yan, K.-X.~Ding, C.-H.~Tan, Q.~Chen, W.~Wang, X.~Li, Z.-H.~Ling. Short horizons and sparse
+concepts: a mathematical view of the J-lens. arXiv:2608.25347, 2026.
+\bibitem{luode2026offset} A.~Luode with Claude (Opus 5.5). Now and later in the Jacobian lens: a pre-registered study of
+depth, time and relay heads in three small language models. Working paper, 2026.
+\url{https://github.com/anttiluode/OffsetResolvedJspaceLens}
+\bibitem{lindsey2025} J.~Lindsey et al. On the biology of a large language model. Transformer Circuits Thread, 2025.
+\url{https://transformer-circuits.pub/2025/attribution-graphs/biology.html}
+\bibitem{huh2024} M.~Huh, B.~Cheung, T.~Wang, P.~Isola. The Platonic representation hypothesis. ICML 2024,
+arXiv:2405.07987.
+\bibitem{murphy2026} Murphy and Brostow. The Platonic representation hypothesis in Jacobian-space. arXiv:2611.33304,
+2026.
+\bibitem{koepke2026} A.~S.~Koepke, D.~Zverev, S.~Ginosar, A.~A.~Efros. Back into Plato's cave: examining cross-modal
+representational convergence at scale. arXiv:2604.18572, 2026.
+\bibitem{groger2026} F.~Gröger, S.~Wen, M.~Brbić. Revisiting the Platonic representation hypothesis: an Aristotelian
+view. PMLR, 2026.
+\bibitem{pal2023} K.~Pal et al. Future lens: anticipating subsequent tokens from a single hidden state. CoNLL 2023,
+arXiv:2311.04897.
+\bibitem{wumorris2024} W.~Wu, J.~X.~Morris, L.~Levine. Do language models plan ahead for future tokens?
+arXiv:2404.00859, 2024.
+\bibitem{wu2025retrieval} W.~Wu, Y.~Wang, G.~Xiao, H.~Peng, Y.~Fu. Retrieval head mechanistically explains
+long-context factuality. ICLR 2025, arXiv:2404.15574.
+\bibitem{elhage2021} N.~Elhage et al. A mathematical framework for transformer circuits. Transformer Circuits Thread,
+2021.
+\bibitem{meng2022} K.~Meng, D.~Bau, A.~Andonian, Y.~Belinkov. Locating and editing factual associations in GPT.
+NeurIPS 2022, arXiv:2202.05262.
+\bibitem{syed2023} A.~Syed, C.~Rager, A.~Conmy. Attribution patching outperforms automated circuit discovery.
+arXiv:2310.10348, 2023.
+\bibitem{merity2016} S.~Merity, C.~Xiong, J.~Bradbury, R.~Socher. Pointer sentinel mixture models.
+arXiv:1609.07843, 2016.
+\bibitem{qwen3} Qwen Team. Qwen3 technical report. arXiv:2505.09388, 2025.
+\bibitem{smollm2} L.~Ben~Allal et al. SmolLM2: when smol goes big. arXiv:2502.02737, 2025.
+\bibitem{olmo2} Team OLMo. 2 OLMo 2 Furious. arXiv:2501.00656, 2025.
+\bibitem{alderson2015} B.~Alderson-Day, C.~Fernyhough. Inner speech: development, cognitive functions, phenomenology,
+and neurobiology. Psychological Bulletin 141(5):931--965, 2015.
+\bibitem{vygotsky1986} L.~S.~Vygotsky. Thought and Language (1934). Revised translation, MIT Press, 1986.
+\bibitem{jones2007} S.~R.~Jones, C.~Fernyhough. Thought as action: inner speech, self-monitoring, and auditory verbal
+hallucinations. Consciousness and Cognition 16(2):391--399, 2007.
+\bibitem{levelt1989} W.~J.~M.~Levelt. Speaking: From Intention to Articulation. MIT Press, 1989.
+\bibitem{caucheteux2023} C.~Caucheteux, A.~Gramfort, J.-R.~King. Evidence of a predictive coding hierarchy in the human
+brain listening to speech. Nature Human Behaviour 7:430--441, 2023.
+\bibitem{goldstein2022} A.~Goldstein et al. Shared computational principles for language processing in humans and deep
+language models. Nature Neuroscience 25:369--380, 2022.
+\bibitem{mongillo2008} G.~Mongillo, O.~Barak, M.~Tsodyks. Synaptic theory of working memory. Science 319:1543--1546,
+2008.
+\bibitem{stokes2015} M.~G.~Stokes. `Activity-silent' working memory in prefrontal cortex: a dynamic coding framework.
+Trends in Cognitive Sciences 19(7):394--405, 2015.
+\bibitem{wolff2017} M.~J.~Wolff, J.~Jochim, E.~G.~Akyürek, M.~G.~Stokes. Dynamic hidden states underlying
+working-memory-guided behavior. Nature Neuroscience 20:864--871, 2017.
+\bibitem{vandyke2006} J.~A.~Van~Dyke, B.~McElree. Retrieval interference in sentence comprehension. Journal of Memory and
+Language 55:157--166, 2006.
+\bibitem{nieuwland2006} M.~S.~Nieuwland, J.~J.~A.~Van~Berkum. When peanuts fall in love: N400 evidence for the power of
+discourse. Journal of Cognitive Neuroscience 18(7):1098--1111, 2006.
+\bibitem{butlin2023} P.~Butlin, R.~Long, et al. Consciousness in artificial intelligence: insights from the science of
+consciousness. arXiv:2308.08708, 2023.
+\bibitem{lintegmark2017} H.~W.~Lin, M.~Tegmark. Critical behavior in physics and probabilistic formal languages. Entropy
+19(7):299, 2017.
+\bibitem{shai2024} A.~S.~Shai et al. Transformers represent belief state geometry in their residual stream. NeurIPS 2024,
+arXiv:2405.15943.
+\end{thebibliography}
+
+\end{document}
